@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { connection } from 'next/server';
 import { listDrafts, type Draft } from '@/lib/db';
 import { isDryRun } from '@/lib/env';
 import { ApproveButton } from './approve-button';
@@ -47,7 +48,21 @@ export default function Dashboard() {
 }
 
 async function DraftList({ dryRun }: { dryRun: boolean }) {
-  const drafts = await listDrafts();
+  // Defer to request time: the DB read must never run during the build's
+  // prerender pass (builds have no DATABASE_URL, and drafts change hourly).
+  await connection();
+
+  let drafts: Draft[];
+  try {
+    drafts = await listDrafts();
+  } catch (e) {
+    return (
+      <div className="mt-8 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
+        <p className="font-semibold">Couldn&apos;t load drafts.</p>
+        <p className="mt-1 font-mono text-xs break-words">{e instanceof Error ? e.message : String(e)}</p>
+      </div>
+    );
+  }
 
   if (!drafts.length) {
     return <p className="mt-8 text-zinc-500">No drafts yet — the first one arrives with Monday&apos;s cron run.</p>;
