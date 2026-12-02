@@ -16,6 +16,9 @@ A small Next.js app that scouts trending Agile topics, writes a ~150-word exec-f
 - **Neon Postgres**: via Vercel Marketplace or https://neon.tech (free)
 - Set `DATABASE_URL`, `LLM_API_KEY`, `TAVILY_API_KEY`, `GMAIL_*`, `LINKEDIN_*`, `TOKEN_SECRET`, `CRON_SECRET`, `DASHBOARD_*`, `BASE_URL`
 
+## Dashboard auth
+`/dashboard` is protected by Basic Auth (`DASHBOARD_USER` / `DASHBOARD_PASSWORD`). For single-user setups, set `DASHBOARD_AUTO_LOGIN=true` to mint a session cookie on first visit and skip the browser login prompt. Rotating `DASHBOARD_PASSWORD` invalidates existing sessions.
+
 ## OAuth re-auth
 Go to `/api/oauth/start` to connect/re-connect LinkedIn. The callback persists tokens and Person URN.
 
