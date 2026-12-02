@@ -15,12 +15,13 @@ function transporter() {
   });
 }
 
-async function send(subject: string, html: string) {
+async function send(subject: string, html: string, text?: string) {
   await transporter().sendMail({
     from: `"Agile Post Agent" <${env('GMAIL_USER')}>`,
     to: env('EMAIL_TO', env('GMAIL_USER')),
     subject,
     html,
+    ...(text ? { text } : {}),
   });
 }
 
@@ -31,8 +32,25 @@ const shell = (title: string, body: string) => `
   <p style="color:#9ca3af;font-size:12px;margin-top:32px">Agile Post Agent · Vercel · replies to this email are not monitored</p>
 </div>`;
 
+/**
+ * Table-based button for email clients that ignore styled inline anchors
+ * (Outlook's Word renderer, some mobile clients). `bgcolor` is the fallback
+ * when CSS backgrounds are stripped.
+ */
 const btn = (href: string, label: string, bg: string) =>
-  `<a href="${href}" style="display:inline-block;padding:12px 20px;margin:4px 6px 4px 0;border-radius:8px;background:${bg};color:#fff;text-decoration:none;font-weight:600;font-size:15px">${label}</a>`;
+  `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="display:inline-block;margin:4px 6px 4px 0;border-collapse:separate"><tr><td align="center" bgcolor="${bg}" style="border-radius:8px;background-color:${bg}"><a href="${href}" target="_blank" rel="noopener" style="display:inline-block;padding:12px 20px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:8px;background-color:${bg}">${label}</a></td></tr></table>`;
+
+/** Plain-text action list so the links survive even when HTML buttons don't render. */
+function textActions(links: { approve: string; pick2?: string; pick3?: string; revise: string }): string {
+  return [
+    `Approve & Post: ${links.approve}`,
+    links.pick2 ? `Try #2 instead: ${links.pick2}` : '',
+    links.pick3 ? `Try #3 instead: ${links.pick3}` : '',
+    `Give feedback / pick another topic: ${links.revise}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
 
 const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -53,6 +71,22 @@ export async function sendDraftEmail(
     )
     .join('');
 
+  const text = [
+    'This week’s Agile LinkedIn draft is ready',
+    '',
+    'Trending topics:',
+    ...draft.topics.map(
+      (t, i) => `#${i + 1} ${t.title}${i === 0 ? ' (drafted)' : ''}${t.why ? `\n   ${t.why}` : ''}${t.sourceUrl ? `\n   ${t.sourceUrl}` : ''}`,
+    ),
+    '',
+    `Draft post (${draft.chosen_topic}):`,
+    draft.content,
+    '',
+    'Approve, swap topic, or tell me what to change (links expire in 7 days):',
+    textActions(links),
+    process.env.DRY_RUN !== 'false' ? '\nDRY-RUN mode is ON — approving will simulate the post, not publish it.' : '',
+  ].join('\n');
+
   await send(
     `🚀 Agile post ready — action needed (draft ${draft.id.slice(0, 8)})`,
     shell(
@@ -70,6 +104,7 @@ export async function sendDraftEmail(
       ${process.env.DRY_RUN !== 'false' ? '<p style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:8px 12px;font-size:13px;margin-top:12px">🧪 <strong>DRY-RUN mode is ON</strong> — approving will simulate the post, not publish it. Set <code>DRY_RUN=false</code> in Vercel to go live.</p>' : ''}
       `,
     ),
+    text,
   );
 }
 
@@ -103,14 +138,29 @@ export async function sendConfirmationEmail(draft: Draft, dryRun: boolean): Prom
   );
 }
 
-export async function sendFeedbackAckEmail(draft: Draft, links: { approve: string; revise: string }): Promise<void> {
+export async function sendFeedbackAckEmail(
+  draft: Draft,
+  links: { approve: string; revise: string; pick2?: string; pick3?: string },
+): Promise<void> {
+  const text = [
+    'Here’s your revised draft',
+    '',
+    draft.content,
+    '',
+    'Nothing is posted until you approve this version — the older email’s buttons are stale.',
+    textActions(links),
+    process.env.DRY_RUN !== 'false' ? '\nDRY-RUN mode is ON — approving will simulate the post, not publish it.' : '',
+  ].join('\n');
+
   await send('🔄 New draft based on your feedback', shell(
     'Here’s your revised draft',
-    `<p style="font-size:14px;color:#4b5563;margin:0 0 12px">Rewritten to match your notes. Nothing is posted until you approve this version — the older email’s buttons are stale, so use the two below.</p>
+    `<p style="font-size:14px;color:#4b5563;margin:0 0 12px">Rewritten to match your notes. Nothing is posted until you approve this version — the older email’s buttons are stale.</p>
      <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:16px;white-space:pre-wrap;font-size:14px;line-height:1.5">${esc(draft.content)}</div>
-     <p style="margin-top:16px">${btn(links.approve, '✅ Approve & Post', '#16a34a')}${btn(links.revise, '✏️ Give feedback again', '#6b7280')}</p>
+     <p style="margin-top:16px">${btn(links.approve, '✅ Approve & Post', '#16a34a')}${links.pick2 ? btn(links.pick2, '🔄 Try #2 instead', '#2563eb') : ''}${links.pick3 ? btn(links.pick3, '🔄 Try #3 instead', '#2563eb') : ''}${btn(links.revise, '✏️ Give feedback again', '#6b7280')}</p>
      ${process.env.DRY_RUN !== 'false' ? '<p style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:8px 12px;font-size:13px;margin-top:12px">🧪 <strong>DRY-RUN mode is ON</strong> — approving will simulate the post, not publish it.</p>' : ''}`,
-  ));
+  ),
+  text,
+  );
 }
 
 export async function sendExpiryEmail(draft: Draft): Promise<void> {
