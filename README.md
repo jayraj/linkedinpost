@@ -1,6 +1,8 @@
-# Agile Post of the Week — AI Content Agent on Vercel
+# The AI Delivery Signal — Weekly Content Agent on Vercel
 
-A small Next.js app that scouts trending Agile topics, writes a ~150-word exec-focused LinkedIn draft weekly, emails it to you with one-tap buttons, and — only after you tap "Approve" — posts to LinkedIn. Runs on Vercel Cron.
+A small Next.js app that finds current AI news with real project-delivery and ROI consequences, writes a qualitative exec-focused LinkedIn draft, emails the signal briefing with one-tap buttons, and — only after you tap "Approve" — posts to LinkedIn. Runs on Vercel Cron.
+
+Each weekly email contains three AI news candidates (strongest drafted), the source card, confirmed facts vs the author's read, delivery impact, ROI lens, the bottleneck the story exposes, and the draft post. Source attribution stays in the email; the post itself stays qualitative with no invented statistics.
 
 ## Quick start (local)
 1. `npm install`
@@ -23,7 +25,9 @@ A small Next.js app that scouts trending Agile topics, writes a ~150-word exec-f
 Go to `/api/oauth/start` to connect/re-connect LinkedIn. The callback persists tokens and Person URN.
 
 ## Content DNA
-Edit `lib/content-dna.ts` with your 4 bullets before going live.
+Edit `lib/content-dna.ts` to adjust voice, beliefs, pillars and proof points. The writer is intentionally qualitative: no invented metrics, no source names in the post, and one honest caveat per post. Add real AI/delivery examples to `experienceBank` when you have them.
+
+The weekly flow lives in `lib/scout.ts` (AI news candidates), `lib/writer.ts` (signal → delivery → ROI → bottleneck → leader move), `lib/quality.ts` (pre-send checks), and `lib/email.ts` (source-card briefing).
 
 ## Go live
 1. Link GitHub repo to Vercel, set all env vars

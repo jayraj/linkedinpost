@@ -4,56 +4,129 @@ import type { Topic } from './db';
 import { llm } from './llm';
 import { webSearch } from './search';
 
-const SYSTEM = `You are an Agile trend scout for a LinkedIn thought-leadership account aimed at executives.
-You autonomously research what's trending RIGHT NOW in Agile project management and pick the 3 most promising
-topics for a weekly LinkedIn post. Prefer: debates and shifts in the industry (AI in Agile, scaling failures,
-metrics debates, certification backlash, real incident post-mortems), not rehashed 2015 Scrum basics.
-You may run multiple searches with different queries to cross-check what's genuinely trending this week.
-Rank by: (1) recency, (2) relevance to leadership/executives, (3) debate potential (would people argue in comments?).`;
-
-/**
- * Agentic trend scout: an LLM loop with a web_search tool (plan §3 "Agent + search MCP").
- * Returns the top 3 topics with source links.
- */
-export async function scoutTopics(): Promise<Topic[]> {
-  const { text } = await generateText({
-    model: llm(),
-    system: SYSTEM,
-    maxRetries: 4, // ride out Gemini "high demand" 503 spikes (default = 2)
-    prompt: `Research trending topics in Agile project management for the week of ${new Date().toISOString().slice(0, 10)}.
-Run as many searches as you need (try: "agile trends this week", "scrum news", "project management debate",
-relevant subreddit/industry news). Then output your final answer as STRICT JSON only — no prose, no markdown fence:
-
-[{"title":"...","why":"one sentence: why it's trending and why execs care","source":"publication or community name","sourceUrl":"https://..."}]
-
-Exactly 3 objects. Today's date: ${new Date().toDateString()}.`,
-    tools: {
-      web_search: tool({
-        description: 'Search the web for current Agile/PM news and discussions. Returns titles, URLs and snippets.',
-        inputSchema: z.object({ query: z.string().describe('Search query') }),
-        execute: async ({ query }) => {
-          const hits = await webSearch(query);
-          return hits.map((h) => ({ title: h.title, url: h.url, snippet: h.snippet.slice(0, 400) }));
-        },
-      }),
-    },
-    stopWhen: stepCountIs(8), // agent loop cap — up to 8 reasoning/tool steps
-  });
-
-  return parseTopics(text);
+export interface ScoutOptions {
+  /** Titles of recent drafts to avoid repeating. */
+  avoidTitles?: string[];
 }
 
-function parseTopics(text: string): Topic[] {
+/** Hard freshness gate: a "weekly signal" must actually be recent. */
+const MAX_AGE_DAYS = 14;
+
+function isRecent(topic: Topic): boolean {
+  if (!topic.publishedAt) return false;
+  const published = Date.parse(topic.publishedAt);
+  if (!Number.isFinite(published)) return false;
+  return Date.now() - published <= MAX_AGE_DAYS * 86_400_000;
+}
+
+const SYSTEM = `You are the research scout for "The AI Delivery Signal", a weekly LinkedIn briefing for heads of engineering.
+
+Find one current AI news story with real consequences for project delivery and ROI, then give 3 candidate stories (best first). Each candidate is a different news item the author could post about this week.
+
+What qualifies:
+- Recent AI news: strongly prefer the last 7 days; nothing older than 14 days. It must have a clear enterprise / software delivery / project delivery / ROI angle.
+- Prefer: agentic coding, AI in planning/estimation/QA/governance, enterprise AI rollouts, delivery productivity evidence, AI cost/risk, failed deployments, regulation that changes delivery.
+- Avoid: generic model launches with no delivery consequence, rumor, opinion-only pieces, tool tutorials, and hype.
+
+Rules:
+- Use web_search. Run multiple searches and cross-check before you pick.
+- Every candidate must have a real source name, URL, and publication date (YYYY-MM-DD).
+- Facts must be grounded in the source snippets. Do not invent numbers or quotes.
+- Keep the analysis qualitative. Do not include percentages, dollar amounts, or made-up metrics.
+- Separate confirmed facts from interpretation.
+- Rank by: (1) recency, (2) relevance to delivery/ROI, (3) leadership debate potential, (4) source credibility.`;
+
+function parseTopic(t: Partial<Topic>, i: number): Topic {
+  const facts = Array.isArray(t.facts) ? t.facts.map(String).filter(Boolean).slice(0, 4) : [];
+  const confidence = String(t.confidence ?? 'medium').toLowerCase();
+  return {
+    title: String(t.title ?? `AI signal ${i + 1}`).trim(),
+    why: String(t.why ?? '').trim(),
+    source: String(t.source ?? 'web').trim(),
+    sourceUrl: String(t.sourceUrl ?? '').trim(),
+    publishedAt: String(t.publishedAt ?? '').trim() || undefined,
+    facts: facts.length ? facts : undefined,
+    deliveryImpact: String(t.deliveryImpact ?? '').trim() || undefined,
+    roiAngle: String(t.roiAngle ?? '').trim() || undefined,
+    bottleneck: String(t.bottleneck ?? '').trim() || undefined,
+    myRead: String(t.myRead ?? '').trim() || undefined,
+    corroboratingSource: String(t.corroboratingSource ?? '').trim() || undefined,
+    corroboratingUrl: String(t.corroboratingUrl ?? '').trim() || undefined,
+    confidence: ['high', 'medium', 'low'].includes(confidence) ? confidence : 'medium',
+  };
+}
+
+export function parseTopics(text: string): Topic[] {
   const jsonStr = text.match(/\[[\s\S]*\]/)?.[0];
   if (!jsonStr) throw new Error(`Scout returned no JSON: ${text.slice(0, 300)}`);
   const parsed = JSON.parse(jsonStr) as Array<Partial<Topic>>;
-  if (!Array.isArray(parsed) || parsed.length < 3) {
-    throw new Error(`Scout JSON malformed or short: ${jsonStr.slice(0, 300)}`);
+  if (!Array.isArray(parsed) || parsed.length < 1) {
+    throw new Error(`Scout JSON malformed or empty: ${jsonStr.slice(0, 300)}`);
   }
-  return parsed.slice(0, 3).map((t, i) => ({
-    title: String(t.title ?? `Topic ${i + 1}`),
-    why: String(t.why ?? ''),
-    source: String(t.source ?? 'web'),
-    sourceUrl: String(t.sourceUrl ?? ''),
-  }));
+  const topics = parsed
+    .slice(0, 3)
+    .map(parseTopic)
+    .filter((t) => t.title && t.sourceUrl && isRecent(t));
+  if (!topics.length) throw new Error(`Scout returned no candidates with a source URL published in the last ${MAX_AGE_DAYS} days.`);
+  return topics;
+}
+
+/**
+ * Agentic trend scout: an LLM loop with web_search.
+ * Returns 3 AI delivery/ROI news candidates, strongest first.
+ */
+export async function scoutTopics(opts: ScoutOptions = {}): Promise<Topic[]> {
+  const today = new Date().toISOString().slice(0, 10);
+  const avoid = opts.avoidTitles?.filter(Boolean).slice(0, 6) ?? [];
+
+  const { text } = await generateText({
+    model: llm(),
+    system: SYSTEM,
+    maxRetries: 4,
+    prompt: `Research current AI news for "The AI Delivery Signal" week of ${today}.
+Today is ${new Date().toDateString()}.
+
+Run multiple searches. Try queries like:
+- "enterprise AI project delivery news this week"
+- "AI software engineering productivity ROI news"
+- "agentic AI software delivery bottleneck"
+- "AI governance project management enterprise news"
+- "AI coding review quality risk enterprise"
+
+${avoid.length ? `Avoid repeating these recent topics:\n${avoid.map((t) => `- ${t}`).join('\n')}` : ''}
+
+Output STRICT JSON only — no prose, no markdown fence:
+[
+  {
+    "title": "short headline",
+    "why": "one sentence: why this matters to heads of engineering now",
+    "source": "publication name",
+    "sourceUrl": "https://...",
+    "publishedAt": "YYYY-MM-DD",
+    "facts": ["confirmed fact 1", "confirmed fact 2"],
+    "deliveryImpact": "how it changes planning/estimation/staffing/review/QA/governance/decision latency",
+    "roiAngle": "qualitative ROI lens: where value or cost moves",
+    "bottleneck": "the delivery bottleneck this exposes",
+    "myRead": "the author's interpretation, clearly an interpretation",
+    "corroboratingSource": "optional second source name or empty string",
+    "corroboratingUrl": "optional https://... or empty string",
+    "confidence": "high|medium|low"
+  }
+]
+
+Exactly 3 objects. Every object must have a real sourceUrl and publishedAt.`,
+    tools: {
+      web_search: tool({
+        description: 'Search the web for current AI/delivery news. Returns titles, URLs and snippets.',
+        inputSchema: z.object({ query: z.string().describe('Search query') }),
+        execute: async ({ query }) => {
+          const hits = await webSearch(query, 8, MAX_AGE_DAYS);
+          return hits.map((h) => ({ title: h.title, url: h.url, snippet: h.snippet.slice(0, 450) }));
+        },
+      }),
+    },
+    stopWhen: stepCountIs(8),
+  });
+
+  return parseTopics(text);
 }

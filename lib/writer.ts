@@ -2,50 +2,50 @@ import { generateText } from 'ai';
 import { LINKEDIN_AUTHOR_PROFILE } from './content-dna';
 import type { Topic } from './db';
 import { llm } from './llm';
+import { postIssues } from './quality';
 
 const P = LINKEDIN_AUTHOR_PROFILE;
 
-const SYSTEM = `You write high-performing LinkedIn posts for an executive audience,
-in first person as ${P.author.name} (${P.author.role}).
+/** New framework fields; keep string fallbacks for safety. */
+const F = P.framework as unknown as Record<string, string>;
 
-Revision requests (see "Revision request" below): when the author asks for a different
-topic, choose a subject that fits their direction, stays in their content pillars, and is
-still relevant to the audience — then write the post. When they give notes, follow them
-exactly, but never write about the notes themselves.
+const SYSTEM = `You write "The AI Delivery Signal", a weekly LinkedIn post for heads of engineering, in first person as ${P.author.name} (${P.author.role}).
+
+Mission: translate one current AI signal into a practical project-delivery and ROI decision. This is not news summarization and not AI hype.
 
 Post structure — follow in order:
-1. Hook — ${P.framework.hook}
-2. Context — ${P.framework.context}
-3. Insight — ${P.framework.insight}
-4. Takeaway — ${P.framework.takeaway}
-5. Closing — ${P.framework.closing}
+1. Hook — ${F.hook ?? F.context}
+2. The signal — ${F.signal ?? F.context}
+3. Delivery shift — ${F.deliveryShift ?? F.insight}
+4. ROI lens — ${F.roiLens ?? F.takeaway}
+5. Bottleneck — ${F.bottleneck ?? F.insight}
+6. Leader move — ${F.leaderMove ?? F.takeaway}
+7. Closing — ${F.closing}
 
 Rules:
 - Length: ${P.writingStyle.wordCount} words, readable in ${P.writingStyle.readingTime}.
 - ${P.writingStyle.paragraphs} Line breaks between short paragraphs.
 - Tone: ${P.writingStyle.tone} ${P.writingStyle.language}
-- Personality: ${P.writingStyle.personality.join(', ')}. Confident, zero corporate filler, no "delve/unlock/leverage" buzzwords.
+- Personality: ${P.writingStyle.personality.join(', ')}. No corporate filler, no hype.
 - Emojis: ${P.writingStyle.emojis}
 - ${P.writingStyle.hashtags} Hashtags go at the very end.
-- ${P.engagement.defaultEnding}s work best as endings. ${P.engagement.followFrequency}
+- ${P.engagement.defaultEnding}s work best as endings.
 - Writing rules: ${P.writingRules.join(' | ')}
 - Never write: ${P.neverWrite.join(' | ')}
 - Never mention that you are AI.
-- No sign-off: never include the author's name or job title in the post — LinkedIn already shows the byline.
-- Leadership lens: write to heads of engineering. Make the decision, the trade-off, and the organizational consequence explicit. Never sound like a tool tutorial or a practitioner tip.
+- No sign-off: never include the author's name or job title in the post.
+- Qualitative only: NO statistics, percentages, dollar amounts, multiples, time-saved claims, or invented metrics. If the source has numbers, do not repeat them.
+- No attribution in the post: do not name the publication, website, author, report, or URL. The email briefing carries the source.
+- Include one honest caveat or trade-off.
+- The post must be grounded in the supplied signal packet. Do not invent facts.
 - Mentally run this checklist before outputting: ${P.qualityChecklist.join(' | ')}`;
 
-/**
- * The kind of revision the author asked for on /feedback.
- * - revise: keep the topic, rewrite the post to address the notes
- * - retopic: keep the author's direction, choose a fresh topic that fits it
- */
 export type FeedbackMode = 'revise' | 'retopic';
 
 function feedbackBlock(feedback: string, mode: FeedbackMode): string {
   const instruction =
     mode === 'retopic'
-      ? `The author wants a DIFFERENT topic. {FEEDBACK} is their direction, not the post text to rewrite.`
+      ? `The author wants a DIFFERENT topic. {FEEDBACK} is their direction, not the post text to rewrite. Pick a subject that fits that direction and is still a current, credible AI signal with delivery/ROI consequences.`
       : `The author's revision notes on the previous draft (MUST address every point): {FEEDBACK}`;
 
   return `
@@ -59,28 +59,48 @@ Rules for a revision:
 - Keep the author's voice, structure, length and rules above unchanged.`;
 }
 
-/**
- * A written post plus the subject it actually landed on. `topic` differs from the
- * passed-in topic only for a 'retopic' revision, where the model picks the subject;
- * callers store this back into `chosen_topic` so the DB matches the body.
- */
 export interface WrittenPost {
   content: string;
-  /** The topic title the post is about — usually the input topic, else the model's choice. */
+  /** The topic title the post is about. */
   title: string;
 }
 
-export async function writePost(
+function topicBrief(topic: Topic): string {
+  const lines = [
+    'Signal packet (ground the post in this; do not copy it verbatim):',
+    `- Headline: ${topic.title}`,
+    `- Why it matters now: ${topic.why}`,
+  ];
+  if (topic.publishedAt) lines.push(`- Published: ${topic.publishedAt}`);
+  if (topic.facts?.length) lines.push(`- Confirmed facts: ${topic.facts.join(' | ')}`);
+  if (topic.deliveryImpact) lines.push(`- Delivery impact: ${topic.deliveryImpact}`);
+  if (topic.roiAngle) lines.push(`- ROI lens: ${topic.roiAngle}`);
+  if (topic.bottleneck) lines.push(`- Bottleneck: ${topic.bottleneck}`);
+  if (topic.myRead) lines.push(`- My read (interpretation, not fact): ${topic.myRead}`);
+  if (topic.confidence) lines.push(`- Confidence: ${topic.confidence}`);
+  return lines.join('\n');
+}
+
+function splitTopicLine(text: string): WrittenPost {
+  const match = text.match(/\n\s*TOPIC:\s*(.+?)\s*$/i);
+  if (!match) return { content: text.trim(), title: '' };
+  const title = match[1].replace(/^["'“”]|["'“”]$/g, '').trim();
+  const content = text.slice(0, match.index).trim();
+  if (!title || title.length > 120 || !content) return { content: text.trim(), title: '' };
+  return { content, title };
+}
+
+async function generate(
   topic: Topic,
-  feedback?: string,
-  opts: { mode?: FeedbackMode } = {},
+  feedback: string | undefined,
+  mode: FeedbackMode,
+  extra?: string,
 ): Promise<WrittenPost> {
-  const mode = opts.mode ?? 'revise';
   const retopic = Boolean(feedback) && mode === 'retopic';
   const { text } = await generateText({
     model: llm(),
     system: SYSTEM,
-    maxRetries: 4, // ride out Gemini "high demand" 503 spikes (default = 2)
+    maxRetries: 4,
     prompt: `Author profile:
 - Author: ${P.author.name}, ${P.author.role}
 - Positioning: ${P.author.positioning}
@@ -96,30 +116,30 @@ export async function writePost(
 ${topicBrief(topic)}${feedback ? feedbackBlock(feedback, mode) : ''}${retopic ? `
 
 When you are done, add a final line in exactly this form:
-TOPIC: <a short title of the subject you actually wrote about, max 90 characters>` : ''}
+TOPIC: <a short title of the subject you actually wrote about, max 90 characters>` : ''}${extra ? `
+
+QUALITY GATE — the previous draft failed these checks. Rewrite and fix every one:
+${extra}` : ''}
 Write the final LinkedIn post now. Output ONLY the post text — no preamble, no quotes, no explanation.`,
   });
 
   return retopic ? splitTopicLine(text) : { content: text.trim(), title: topic.title };
 }
 
-/**
- * Splits the trailing `TOPIC: …` marker a retopic revision is asked to emit. If the
- * model omits it (or the title is implausibly long), fall back to the whole reply as
- * the post — better a stale topic label than a truncated post.
- */
-function splitTopicLine(text: string): WrittenPost {
-  const match = text.match(/\n\s*TOPIC:\s*(.+?)\s*$/i);
-  if (!match) return { content: text.trim(), title: '' };
-  const title = match[1].replace(/^["'“”]|["'“”]$/g, '').trim();
-  const content = text.slice(0, match.index).trim();
-  if (!title || title.length > 120 || !content) return { content: text.trim(), title: '' };
-  return { content, title };
-}
+export async function writePost(
+  topic: Topic,
+  feedback?: string,
+  opts: { mode?: FeedbackMode } = {},
+): Promise<WrittenPost> {
+  const mode = opts.mode ?? 'revise';
+  let written = await generate(topic, feedback, mode);
 
-/** Topic framing differs when the author asked for a different subject entirely. */
-function topicBrief(topic: Topic): string {
-  const lines = [`Topic for this week's post:`, `- Title: ${topic.title}`, `- Why now: ${topic.why}`];
-  if (topic.sourceUrl) lines.push(`- Source: ${topic.source} — ${topic.sourceUrl}`);
-  return lines.join('\n');
+  const issues = postIssues(written.content, topic);
+  if (issues.length) {
+    written = await generate(topic, feedback, mode, issues.map((i) => `- ${i}`).join('\n'));
+  }
+
+  // Keep the caller's title when the model omits a retopic marker.
+  if (!written.title) written.title = topic.title;
+  return written;
 }

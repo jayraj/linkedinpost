@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createDraft, currentMonday, getDraftForWeek, logAction, updateDraft, type Topic } from '@/lib/db';
+import { createDraft, currentMonday, getDraftForWeek, listDrafts, logAction, type Topic } from '@/lib/db';
 import { sendAlertEmail, sendDraftEmail, buildLinks } from '@/lib/email';
 import { signActionToken } from '@/lib/tokens';
 import { scoutTopics } from '@/lib/scout';
 import { writePost } from '@/lib/writer';
-import { baseUrl, env, isDryRun } from '@/lib/env';
+import { isDryRun } from '@/lib/env';
 
 function cronAuth(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
@@ -19,8 +19,8 @@ export const maxDuration = 300;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Scout + write as one unit so a mid-pipeline capacity spike can be retried whole. */
-async function scoutAndWrite(): Promise<{ topics: Topic[]; content: string }> {
-  const topics = await scoutTopics();
+async function scoutAndWrite(avoidTitles: string[]): Promise<{ topics: Topic[]; content: string }> {
+  const topics = await scoutTopics({ avoidTitles });
   const written = await writePost(topics[0]);
   return { topics, content: written.content };
 }
@@ -38,17 +38,23 @@ async function handle(req: NextRequest) {
       return NextResponse.json({ ok: true, duplicate: true, draftId: existing.id });
     }
 
+    // Avoid recycling the same signal week after week.
+    const avoidTitles = (await listDrafts())
+      .slice(0, 6)
+      .map((d) => d.chosen_topic)
+      .filter(Boolean);
+
     // 1+2. Scout topics (agentic) + write — one cooled retry if a capacity
     // spike (Gemini 503 "high demand") kills the first attempt. Bounded so
     // the retry never starts when there isn't budget left before maxDuration.
     const started = Date.now();
     let out: { topics: Topic[]; content: string };
     try {
-      out = await scoutAndWrite();
+      out = await scoutAndWrite(avoidTitles);
     } catch (e) {
       if (Date.now() - started > 150_000) throw e; // too late to retry safely
       await sleep(60_000); // let the spike pass
-      out = await scoutAndWrite();
+      out = await scoutAndWrite(avoidTitles);
     }
     const topics = out.topics;
     const chosen = topics[0];

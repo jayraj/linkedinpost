@@ -24,7 +24,7 @@ export default function Dashboard() {
   return (
     <main className="min-h-screen bg-zinc-50 px-6 py-10 font-sans text-zinc-900 dark:bg-black dark:text-zinc-100">
       <div className="mx-auto max-w-3xl">
-        <h1 className="text-2xl font-bold">Agile Post Agent · Dashboard</h1>
+        <h1 className="text-2xl font-bold">The AI Delivery Signal · Dashboard</h1>
 
         <div
           className={
@@ -74,6 +74,7 @@ async function DraftList({ dryRun }: { dryRun: boolean }) {
       {drafts.map((d) => {
         const mode: 'approve' | 'retry' | null =
           d.status === 'pending' ? 'approve' : d.status === 'approved' || d.status === 'failed' ? 'retry' : null;
+        const topic = d.topics.find((t) => t.title === d.chosen_topic) ?? d.topics[0];
         return (
           <article
             key={d.id}
@@ -91,6 +92,13 @@ async function DraftList({ dryRun }: { dryRun: boolean }) {
             </p>
 
             <p className="mt-3 font-medium">{d.chosen_topic}</p>
+            {topic?.source ? (
+              <p className="mt-1 text-xs text-zinc-500">
+                {topic.source}
+                {topic.publishedAt ? ` · ${topic.publishedAt}` : ''}
+                {topic.confidence ? ` · ${topic.confidence} confidence` : ''}
+              </p>
+            ) : null}
 
             <details className="mt-2">
               <summary className="cursor-pointer text-sm text-zinc-500 select-none">

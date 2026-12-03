@@ -50,17 +50,19 @@ export async function applyRevision(
   const content = written.content;
   const full = { ...topic, title };
 
-  await updateDraft(did, { content, chosenTopic: title, status: 'pending' });
+  // Put the chosen topic first so the email marks the drafted candidate correctly.
+  const topics = reorderTopics(d.topics, topic, title);
 
+  await updateDraft(did, { content, chosenTopic: title, status: 'pending', topics });
+
+  const next: Draft = { ...d, content, chosen_topic: title, status: 'pending', topics };
   const approve = await signActionToken(did, 'approve');
   const feedbackToken = await signActionToken(did, 'feedback');
   const revise = await signActionToken(did, 'revise');
-  const next = { ...d, content, chosen_topic: title, status: 'pending' as const };
   const links = await buildLinks(next, { approve, feedback: feedbackToken, revise });
-  const updated = { ...next, chosenTopic: title, content } as Draft;
 
-  if (mode === 'retopic') await sendDraftEmail(updated, links);
-  else await sendFeedbackAckEmail(updated, links);
+  if (mode === 'retopic') await sendDraftEmail(next, links);
+  else await sendFeedbackAckEmail(next, links);
 
   await logAction(did, 'feedback', {
     mode,
@@ -69,7 +71,7 @@ export async function applyRevision(
     notesLength: notes.length,
   });
 
-  return { ok: true, draft: updated, topic: full };
+  return { ok: true, draft: next, topic: full };
 }
 
 /**
@@ -104,6 +106,15 @@ function pickTopic(d: Draft, mode: FeedbackMode, notes: string): Topic {
     source: '',
     sourceUrl: '',
   };
+}
+
+/** Keep all candidates but move the rewritten one to the drafted (#1) slot. */
+function reorderTopics(topics: Topic[], chosen: Topic, title: string): Topic[] {
+  if (!topics.length) return [{ ...chosen, title }];
+  const chosenIndex = topics.findIndex((t) => t === chosen || t.title === chosen.title || t.title === title);
+  const selected = chosenIndex >= 0 ? { ...topics[chosenIndex], title } : { ...chosen, title };
+  const rest = topics.filter((_, i) => i !== chosenIndex);
+  return [selected, ...rest].slice(0, 3);
 }
 
 /** Exact "topic #2" style references first, then a loose title-word match. */

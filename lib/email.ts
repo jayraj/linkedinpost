@@ -17,7 +17,7 @@ function transporter() {
 
 async function send(subject: string, html: string, text?: string) {
   await transporter().sendMail({
-    from: `"Agile Post Agent" <${env('GMAIL_USER')}>`,
+    from: `"The AI Delivery Signal" <${env('GMAIL_USER')}>`,
     to: env('EMAIL_TO', env('GMAIL_USER')),
     subject,
     html,
@@ -29,7 +29,7 @@ const shell = (title: string, body: string) => `
 <div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#1f2937">
   <h2 style="margin:0 0 16px;font-size:18px">${title}</h2>
   ${body}
-  <p style="color:#9ca3af;font-size:12px;margin-top:32px">Agile Post Agent · Vercel · replies to this email are not monitored</p>
+  <p style="color:#9ca3af;font-size:12px;margin-top:32px">The AI Delivery Signal · Vercel · replies to this email are not monitored</p>
 </div>`;
 
 /**
@@ -55,53 +55,84 @@ function textActions(links: { approve: string; pick2?: string; pick3?: string; r
 const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** Weekly email: 3 suggestions + 1 ready draft + action buttons. */
+function topicCard(t: Topic, i: number, drafted: boolean): string {
+  const facts = t.facts?.length
+    ? `<ul style="margin:6px 0 0;padding-left:18px;color:#374151;font-size:13px">${t.facts.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`
+    : '';
+  const meta = [t.publishedAt, t.confidence ? `${t.confidence} confidence` : '']
+    .filter((v): v is string => Boolean(v))
+    .map(esc)
+    .join(' · ');
+  const source = t.sourceUrl
+    ? `<a href="${esc(t.sourceUrl)}" style="color:#2563eb">${esc(t.source || 'Source')}</a>`
+    : esc(t.source || '');
+  return `<li style="margin-bottom:12px">
+    <strong>#${i + 1} ${esc(t.title)}</strong>${drafted ? ' <em>(drafted)</em>' : ''}
+    <div style="color:#6b7280;font-size:12px;margin-top:2px">${source}${meta ? ` · ${meta}` : ''}</div>
+    <div style="color:#374151;font-size:13px;margin-top:4px">${esc(t.why)}</div>
+    ${facts}
+    ${t.deliveryImpact ? `<div style="font-size:13px;margin-top:4px"><strong>Delivery impact:</strong> ${esc(t.deliveryImpact)}</div>` : ''}
+    ${t.roiAngle ? `<div style="font-size:13px;margin-top:2px"><strong>ROI lens:</strong> ${esc(t.roiAngle)}</div>` : ''}
+    ${t.bottleneck ? `<div style="font-size:13px;margin-top:2px"><strong>Bottleneck:</strong> ${esc(t.bottleneck)}</div>` : ''}
+    ${t.myRead ? `<div style="font-size:13px;margin-top:2px;color:#6b7280"><strong>My read:</strong> ${esc(t.myRead)}</div>` : ''}
+    ${t.corroboratingSource ? `<div style="font-size:12px;margin-top:2px;color:#6b7280"><strong>Cross-check:</strong> ${esc(t.corroboratingSource)}${t.corroboratingUrl ? ` — <a href="${esc(t.corroboratingUrl)}" style="color:#2563eb">link</a>` : ''}</div>` : ''}
+  </li>`;
+}
+
+/** Weekly email: AI signal briefing + 1 ready draft + action buttons. */
 export async function sendDraftEmail(
   draft: Draft,
-  links: { approve: string; pick2: string; pick3: string; feedback: string; revise: string },
+  links: { approve: string; pick2?: string; pick3?: string; feedback: string; revise: string },
 ): Promise<void> {
-  const topicsList = draft.topics
-    .map(
-      (t, i) =>
-        `<li style="margin-bottom:8px"><strong>#${i + 1} ${esc(t.title)}</strong>${
-          i === 0 ? ' <em>(drafted)</em>' : ''
-        }<br><span style="color:#6b7280;font-size:13px">${esc(t.why)}${
-          t.sourceUrl ? ` — <a href="${esc(t.sourceUrl)}" style="color:#2563eb">${esc(t.source)}</a>` : ''
-        }</span></li>`,
-    )
-    .join('');
+  const primary = draft.topics[0];
+  const topicsList = draft.topics.map((t, i) => topicCard(t, i, i === 0)).join('');
+  const dryRunNote = process.env.DRY_RUN !== 'false';
 
   const text = [
-    'This week’s Agile LinkedIn draft is ready',
+    'The AI Delivery Signal — weekly briefing',
     '',
-    'Trending topics:',
-    ...draft.topics.map(
-      (t, i) => `#${i + 1} ${t.title}${i === 0 ? ' (drafted)' : ''}${t.why ? `\n   ${t.why}` : ''}${t.sourceUrl ? `\n   ${t.sourceUrl}` : ''}`,
-    ),
+    `Signal: ${draft.chosen_topic}`,
+    primary?.source ? `Source: ${primary.source}${primary.publishedAt ? ` (${primary.publishedAt})` : ''}` : '',
+    primary?.sourceUrl ?? '',
+    primary?.confidence ? `Confidence: ${primary.confidence}` : '',
+    primary?.corroboratingSource ? `Cross-check: ${primary.corroboratingSource}${primary.corroboratingUrl ? ` — ${primary.corroboratingUrl}` : ''}` : '',
     '',
-    `Draft post (${draft.chosen_topic}):`,
+    primary?.facts?.length ? 'Confirmed facts:\n' + primary.facts.map((f) => `- ${f}`).join('\n') : '',
+    primary?.deliveryImpact ? `Delivery impact: ${primary.deliveryImpact}` : '',
+    primary?.roiAngle ? `ROI lens: ${primary.roiAngle}` : '',
+    primary?.bottleneck ? `Bottleneck: ${primary.bottleneck}` : '',
+    primary?.myRead ? `My read: ${primary.myRead}` : '',
+    '',
+    'Draft post:',
     draft.content,
+    '',
+    'Candidates:',
+    ...draft.topics.map((t, i) => `#${i + 1} ${t.title}${i === 0 ? ' (drafted)' : ''}\n   ${t.why}${t.sourceUrl ? `\n   ${t.sourceUrl}` : ''}`),
     '',
     'Approve, swap topic, or tell me what to change (links expire in 7 days):',
     textActions(links),
-    process.env.DRY_RUN !== 'false' ? '\nDRY-RUN mode is ON — approving will simulate the post, not publish it.' : '',
+    dryRunNote ? '\nDRY-RUN mode is ON — approving will simulate the post, not publish it.' : '',
   ].join('\n');
 
   await send(
-    `🚀 Agile post ready — action needed (draft ${draft.id.slice(0, 8)})`,
+    `⚡ The AI Delivery Signal — ${draft.chosen_topic}`,
     shell(
-      'This week’s Agile LinkedIn draft is ready',
+      'The AI Delivery Signal',
       `
-      <h3 style="font-size:15px;margin:20px 0 8px;color:#374151">📈 Trending topics I found</h3>
+      <p style="font-size:14px;color:#4b5563;margin:0 0 16px">One current AI signal, translated into delivery and ROI implications for heads of engineering. Source stays in this briefing; the draft post stays qualitative.</p>
+
+      <h3 style="font-size:15px;margin:20px 0 8px;color:#374151">📡 This week’s signal</h3>
       <ul style="padding-left:18px;margin:0 0 8px">${topicsList}</ul>
-      <h3 style="font-size:15px;margin:20px 0 8px;color:#374151">✍️ Draft post (${esc(draft.chosen_topic)})</h3>
+
+      <h3 style="font-size:15px;margin:20px 0 8px;color:#374151">✍️ Draft post</h3>
       <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:16px;white-space:pre-wrap;font-size:14px;line-height:1.5">${esc(draft.content)}</div>
+
       <p style="font-size:13px;color:#6b7280;margin:16px 0 4px">Approve, swap topic, or tell me what to change (links expire in 7 days):</p>
       ${btn(links.approve, '✅ Approve & Post', '#16a34a')}
-      ${btn(links.pick2, '🔄 Try #2 instead', '#2563eb')}
-      ${btn(links.pick3, '🔄 Try #3 instead', '#2563eb')}
+      ${links.pick2 ? btn(links.pick2, '🔄 Try #2 instead', '#2563eb') : ''}
+      ${links.pick3 ? btn(links.pick3, '🔄 Try #3 instead', '#2563eb') : ''}
       ${reviseHint(links.revise)}
-      ${process.env.DRY_RUN !== 'false' ? '<p style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:8px 12px;font-size:13px;margin-top:12px">🧪 <strong>DRY-RUN mode is ON</strong> — approving will simulate the post, not publish it. Set <code>DRY_RUN=false</code> in Vercel to go live.</p>' : ''}
+      ${dryRunNote ? '<p style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:8px 12px;font-size:13px;margin-top:12px">🧪 <strong>DRY-RUN mode is ON</strong> — approving will simulate the post, not publish it. Set <code>DRY_RUN=false</code> in Vercel to go live.</p>' : ''}
       `,
     ),
     text,
@@ -118,10 +149,10 @@ function reviseHint(href: string): string {
         <p style="margin:0 0 6px;font-size:14px;font-weight:600">✏️ Want it changed? Tell me what to fix</p>
         <p style="margin:0 0 8px;font-size:13px;color:#6b7280">I'll rewrite the post and email you the new version — approve that one when it's right.</p>
         <ul style="margin:0 0 12px;padding-left:18px;font-size:13px;color:#4b5563">
-          <li>What to change — too long, wrong angle, add a number</li>
-          <li>The story to use — or drop the personal anecdote</li>
+          <li>What to sharpen — too long, wrong angle, too much hype</li>
+          <li>The delivery consequence or bottleneck to emphasize</li>
           <li>The takeaway you want readers to act on</li>
-          <li>Ask for a completely different topic — e.g. “write about estimation instead, not AI”</li>
+          <li>Ask for a completely different signal — e.g. “write about AI review capacity instead”</li>
         </ul>
         ${btn(href, '✏️ Give feedback / pick another topic', '#6b7280')}
       </div>`;
@@ -142,9 +173,22 @@ export async function sendFeedbackAckEmail(
   draft: Draft,
   links: { approve: string; revise: string; pick2?: string; pick3?: string },
 ): Promise<void> {
+  const primary = draft.topics[0];
   const text = [
-    'Here’s your revised draft',
+    'The AI Delivery Signal — revised draft',
     '',
+    `Signal: ${draft.chosen_topic}`,
+    primary?.source ? `Source: ${primary.source}${primary.publishedAt ? ` (${primary.publishedAt})` : ''}` : '',
+    primary?.sourceUrl ?? '',
+    primary?.confidence ? `Confidence: ${primary.confidence}` : '',
+    primary?.corroboratingSource ? `Cross-check: ${primary.corroboratingSource}${primary.corroboratingUrl ? ` — ${primary.corroboratingUrl}` : ''}` : '',
+    primary?.facts?.length ? 'Confirmed facts:\n' + primary.facts.map((f) => `- ${f}`).join('\n') : '',
+    primary?.deliveryImpact ? `Delivery impact: ${primary.deliveryImpact}` : '',
+    primary?.roiAngle ? `ROI lens: ${primary.roiAngle}` : '',
+    primary?.bottleneck ? `Bottleneck: ${primary.bottleneck}` : '',
+    primary?.myRead ? `My read: ${primary.myRead}` : '',
+    '',
+    'Revised post:',
     draft.content,
     '',
     'Nothing is posted until you approve this version — the older email’s buttons are stale.',
@@ -152,14 +196,16 @@ export async function sendFeedbackAckEmail(
     process.env.DRY_RUN !== 'false' ? '\nDRY-RUN mode is ON — approving will simulate the post, not publish it.' : '',
   ].join('\n');
 
-  await send('🔄 New draft based on your feedback', shell(
-    'Here’s your revised draft',
+  await send('⚡ The AI Delivery Signal — revised draft', shell(
+    'The AI Delivery Signal — revised draft',
     `<p style="font-size:14px;color:#4b5563;margin:0 0 12px">Rewritten to match your notes. Nothing is posted until you approve this version — the older email’s buttons are stale.</p>
+     ${primary ? `<h3 style="font-size:15px;margin:20px 0 8px;color:#374151">📡 This week’s signal</h3><ul style="padding-left:18px;margin:0 0 8px">${topicCard(primary, 0, true)}</ul>` : ''}
+     <h3 style="font-size:15px;margin:20px 0 8px;color:#374151">✍️ Revised post</h3>
      <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:16px;white-space:pre-wrap;font-size:14px;line-height:1.5">${esc(draft.content)}</div>
      <p style="margin-top:16px">${btn(links.approve, '✅ Approve & Post', '#16a34a')}${links.pick2 ? btn(links.pick2, '🔄 Try #2 instead', '#2563eb') : ''}${links.pick3 ? btn(links.pick3, '🔄 Try #3 instead', '#2563eb') : ''}${btn(links.revise, '✏️ Give feedback again', '#6b7280')}</p>
      ${process.env.DRY_RUN !== 'false' ? '<p style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:8px 12px;font-size:13px;margin-top:12px">🧪 <strong>DRY-RUN mode is ON</strong> — approving will simulate the post, not publish it.</p>' : ''}`,
-  ),
-  text,
+    ),
+    text,
   );
 }
 
@@ -173,7 +219,7 @@ export async function sendExpiryEmail(draft: Draft): Promise<void> {
 export async function sendAlertEmail(subject: string, error: unknown): Promise<void> {
   const msg = error instanceof Error ? `${error.message}\n\n${error.stack ?? ''}` : String(error);
   await send(
-    `⚠️ Agile Post Agent: ${subject}`,
+    `⚠️ AI Delivery Signal: ${subject}`,
     shell('Pipeline alert', `<pre style="background:#fee2e2;border:1px solid #fecaca;border-radius:8px;padding:12px;white-space:pre-wrap;font-size:13px;overflow-x:auto">${esc(msg)}</pre>`),
   ).catch((e) => console.error('alert email failed:', e));
 }
@@ -194,8 +240,8 @@ export async function buildLinks(draft: Draft, tokens: { approve: string; feedba
   const revise = tokens.revise ?? tokens.feedback;
   return {
     approve: `${base}/api/approve?token=${tokens.approve}`,
-    pick2: `${base}/api/pick?token=${tokens.feedback}&n=2`,
-    pick3: `${base}/api/pick?token=${tokens.feedback}&n=3`,
+    pick2: draft.topics.length >= 2 ? `${base}/api/pick?token=${tokens.feedback}&n=2` : undefined,
+    pick3: draft.topics.length >= 3 ? `${base}/api/pick?token=${tokens.feedback}&n=3` : undefined,
     feedback: `${base}/feedback?token=${tokens.feedback}`,
     revise: `${base}/feedback?token=${revise}`,
   };

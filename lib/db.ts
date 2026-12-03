@@ -1,6 +1,32 @@
-import { neon, QueryResult } from '@neondatabase/serverless';
+import { neon } from '@neondatabase/serverless';
 
-export interface Topic { title: string; why: string; source: string; sourceUrl: string; }
+/**
+ * One AI news signal. The first four fields existed before the AI-delivery
+ * refocus; the rest are optional so old drafts (and revisions that fall back to
+ * a plain title) keep parsing.
+ */
+export interface Topic {
+  title: string;
+  why: string;
+  source: string;
+  sourceUrl: string;
+  /** ISO date (YYYY-MM-DD) the story was published. */
+  publishedAt?: string;
+  /** Confirmed facts from the source, kept separate from interpretation. */
+  facts?: string[];
+  /** How the story changes planning, estimation, staffing, review, QA or governance. */
+  deliveryImpact?: string;
+  /** Qualitative ROI angle: where value or cost moves. */
+  roiAngle?: string;
+  /** The delivery bottleneck the story exposes. */
+  bottleneck?: string;
+  /** The author's read, explicitly separate from the confirmed facts. */
+  myRead?: string;
+  /** Optional independent cross-check for the same claim. */
+  corroboratingSource?: string;
+  corroboratingUrl?: string;
+  confidence?: 'high' | 'medium' | 'low' | string;
+}
 export interface Draft {
   id: string; week_of: string; topics: Topic[]; chosen_topic: string;
   content: string; status: 'pending'|'approved'|'posted'|'expired'|'failed';
@@ -11,10 +37,17 @@ let _sql: ReturnType<typeof neon> | undefined;
 export function db() { if (!process.env.DATABASE_URL) throw new Error('Missing DATABASE_URL'); return (_sql ??= neon(process.env.DATABASE_URL)); }
 
 function parseTopics(v: unknown): Topic[] { if (typeof v==='string') return JSON.parse(v) as Topic[]; return (v??[]) as Topic[]; }
-function rows<T extends Record<string,unknown>>(r: any): T[] { if (!r) return []; if (Array.isArray(r)) return r as T[]; return (r.rows ?? (r as any) ?? []) as T[]; }
+function rows<T extends Record<string,unknown>>(r: unknown): T[] {
+  if (!r) return [];
+  if (Array.isArray(r)) return r as T[];
+  if (typeof r === 'object' && r !== null && 'rows' in r && Array.isArray((r as { rows?: unknown }).rows)) {
+    return (r as { rows: T[] }).rows;
+  }
+  return [r as T];
+}
 
 export function rowToDraft(r: Record<string,unknown>): Draft {
-  return { id: String(r.id), week_of: String(r.week_of), topics: parseTopics(r.topics), chosen_topic: String(r.chosen_topic), content: String(r.content), status: r.status as any, token_expires: String(r.token_expires), created_at: String(r.created_at), updated_at: String(r.updated_at) };
+  return { id: String(r.id), week_of: String(r.week_of), topics: parseTopics(r.topics), chosen_topic: String(r.chosen_topic), content: String(r.content), status: r.status as Draft['status'], token_expires: String(r.token_expires), created_at: String(r.created_at), updated_at: String(r.updated_at) };
 }
 
 export async function listDrafts(): Promise<Draft[]> {
@@ -33,15 +66,16 @@ export async function createDraft(d: {weekOf: string; topics: Topic[]; chosenTop
   const res = await db()`INSERT INTO drafts (week_of,topics,chosen_topic,content,token_expires) VALUES (${d.weekOf},${JSON.stringify(d.topics)},${d.chosenTopic},${d.content},${d.tokenExpires.toISOString()}) RETURNING *`;
   const r = rows<Record<string,unknown>>(res); return rowToDraft(r[0]);
 }
-export async function updateDraft(id: string, patch: {content?:string; chosenTopic?:string; status?:Draft['status']}): Promise<void> {
-  await db()`UPDATE drafts SET content=COALESCE(${patch.content??null},content), chosen_topic=COALESCE(${patch.chosenTopic??null},chosen_topic), status=COALESCE(${patch.status??null},status), updated_at=now() WHERE id=${id}`;
+export async function updateDraft(id: string, patch: {content?:string; chosenTopic?:string; status?:Draft['status']; topics?:Topic[]}): Promise<void> {
+  const topics = patch.topics ? JSON.stringify(patch.topics) : null;
+  await db()`UPDATE drafts SET content=COALESCE(${patch.content??null},content), chosen_topic=COALESCE(${patch.chosenTopic??null},chosen_topic), status=COALESCE(${patch.status??null},status), topics=COALESCE(${topics}::jsonb,topics), updated_at=now() WHERE id=${id}`;
 }
 export async function logAction(draftId: string|null, action: string, detail: Record<string,unknown>={}) {
   await db()`INSERT INTO post_log (draft_id,action,detail) VALUES (${draftId},${action},${JSON.stringify(detail)})`;
 }
 export async function hasRecentLog(action: string, withinHours: number): Promise<boolean> {
   const res = await db()`SELECT 1 FROM post_log WHERE action=${action} AND created_at>now()-make_interval(hours=>${withinHours}) LIMIT 1`;
-  const r = rows<any>(res); return r.length>0;
+  const r = rows<Record<string,unknown>>(res); return r.length>0;
 }
 export function currentMonday(): string {
   const now = new Date(); const day = now.getUTCDay(); const diff=(day+6)%7;

@@ -4,7 +4,7 @@ import { isDryRun } from '@/lib/env';
 import { verifySubmittedToken } from './actions';
 import { FeedbackForm } from './form';
 
-export const metadata = { title: 'Revise your draft · Agile Post Agent' };
+export const metadata = { title: 'Revise your draft · The AI Delivery Signal' };
 
 // Signed-link page: the token comes from the URL and the draft from the DB, so
 // there is no meaningful static shell to prerender. Opt out of instant-navigation
