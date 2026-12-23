@@ -44,8 +44,8 @@ const btn = (href: string, label: string, bg: string) =>
 function textActions(links: { approve: string; pick2?: string; pick3?: string; revise: string }): string {
   return [
     `Approve & Post: ${links.approve}`,
-    links.pick2 ? `Try #2 instead: ${links.pick2}` : '',
-    links.pick3 ? `Try #3 instead: ${links.pick3}` : '',
+    links.pick2 ? `Review #2 instead: ${links.pick2}` : '',
+    links.pick3 ? `Review #3 instead: ${links.pick3}` : '',
     `Give feedback / pick another topic: ${links.revise}`,
   ]
     .filter(Boolean)
@@ -68,8 +68,9 @@ function topicCard(t: Topic, i: number, drafted: boolean): string {
     : esc(t.source || '');
   return `<li style="margin-bottom:12px">
     <strong>#${i + 1} ${esc(t.title)}</strong>${drafted ? ' <em>(drafted)</em>' : ''}
-    <div style="color:#6b7280;font-size:12px;margin-top:2px">${source}${meta ? ` · ${meta}` : ''}</div>
+    <div style="color:#6b7280;font-size:12px;margin-top:2px">${source}${meta ? ` · ${meta}` : ''}${t.sourceVerified ? ' · verified' : ''}</div>
     <div style="color:#374151;font-size:13px;margin-top:4px">${esc(t.why)}</div>
+    ${t.angle ? `<div style="font-size:13px;margin-top:4px"><strong>Angle:</strong> ${esc(t.angle)}</div>` : ''}
     ${facts}
     ${t.deliveryImpact ? `<div style="font-size:13px;margin-top:4px"><strong>Delivery impact:</strong> ${esc(t.deliveryImpact)}</div>` : ''}
     ${t.roiAngle ? `<div style="font-size:13px;margin-top:2px"><strong>ROI lens:</strong> ${esc(t.roiAngle)}</div>` : ''}
@@ -128,9 +129,9 @@ export async function sendDraftEmail(
       <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:16px;white-space:pre-wrap;font-size:14px;line-height:1.5">${esc(draft.content)}</div>
 
       <p style="font-size:13px;color:#6b7280;margin:16px 0 4px">Approve, swap topic, or tell me what to change (links expire in 7 days):</p>
-      ${btn(links.approve, '✅ Approve & Post', '#16a34a')}
-      ${links.pick2 ? btn(links.pick2, '🔄 Try #2 instead', '#2563eb') : ''}
-      ${links.pick3 ? btn(links.pick3, '🔄 Try #3 instead', '#2563eb') : ''}
+      ${btn(links.approve, '✅ Review & approve', '#16a34a')}
+      ${links.pick2 ? btn(links.pick2, '🔄 Review #2 instead', '#2563eb') : ''}
+      ${links.pick3 ? btn(links.pick3, '🔄 Review #3 instead', '#2563eb') : ''}
       ${reviseHint(links.revise)}
       ${dryRunNote ? '<p style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:8px 12px;font-size:13px;margin-top:12px">🧪 <strong>DRY-RUN mode is ON</strong> — approving will simulate the post, not publish it. Set <code>DRY_RUN=false</code> in Vercel to go live.</p>' : ''}
       `,
@@ -146,15 +147,15 @@ export async function sendDraftEmail(
  */
 function reviseHint(href: string): string {
   return `<div style="margin-top:16px;border:1px solid #e5e7eb;border-left:3px solid #6b7280;border-radius:8px;padding:14px 16px;background:#ffffff">
-        <p style="margin:0 0 6px;font-size:14px;font-weight:600">✏️ Want it changed? Tell me what to fix</p>
-        <p style="margin:0 0 8px;font-size:13px;color:#6b7280">I'll rewrite the post and email you the new version — approve that one when it's right.</p>
+        <p style="margin:0 0 6px;font-size:14px;font-weight:600">✏️ Want it changed? Open the Review Studio</p>
+        <p style="margin:0 0 8px;font-size:13px;color:#6b7280">Rewrite with quick fixes, pin sentences worth keeping, pick another topic, or decline the week — then approve when it's right.</p>
         <ul style="margin:0 0 12px;padding-left:18px;font-size:13px;color:#4b5563">
           <li>What to sharpen — too long, wrong angle, too much hype</li>
           <li>The delivery consequence or bottleneck to emphasize</li>
           <li>The takeaway you want readers to act on</li>
           <li>Ask for a completely different signal — e.g. “write about AI review capacity instead”</li>
         </ul>
-        ${btn(href, '✏️ Give feedback / pick another topic', '#6b7280')}
+        ${btn(href, '✏️ Open review page', '#6b7280')}
       </div>`;
 }
 
@@ -202,7 +203,7 @@ export async function sendFeedbackAckEmail(
      ${primary ? `<h3 style="font-size:15px;margin:20px 0 8px;color:#374151">📡 This week’s signal</h3><ul style="padding-left:18px;margin:0 0 8px">${topicCard(primary, 0, true)}</ul>` : ''}
      <h3 style="font-size:15px;margin:20px 0 8px;color:#374151">✍️ Revised post</h3>
      <div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:16px;white-space:pre-wrap;font-size:14px;line-height:1.5">${esc(draft.content)}</div>
-     <p style="margin-top:16px">${btn(links.approve, '✅ Approve & Post', '#16a34a')}${links.pick2 ? btn(links.pick2, '🔄 Try #2 instead', '#2563eb') : ''}${links.pick3 ? btn(links.pick3, '🔄 Try #3 instead', '#2563eb') : ''}${btn(links.revise, '✏️ Give feedback again', '#6b7280')}</p>
+     <p style="margin-top:16px">${btn(links.approve, '✅ Review & approve', '#16a34a')}${links.pick2 ? btn(links.pick2, '🔄 Review #2 instead', '#2563eb') : ''}${links.pick3 ? btn(links.pick3, '🔄 Review #3 instead', '#2563eb') : ''}${btn(links.revise, '✏️ Give feedback again', '#6b7280')}</p>
      ${process.env.DRY_RUN !== 'false' ? '<p style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:8px 12px;font-size:13px;margin-top:12px">🧪 <strong>DRY-RUN mode is ON</strong> — approving will simulate the post, not publish it.</p>' : ''}`,
     ),
     text,
@@ -239,9 +240,11 @@ export async function buildLinks(draft: Draft, tokens: { approve: string; feedba
   // feedback page checks its own 'feedback' action, so reusing it degrades safely.
   const revise = tokens.revise ?? tokens.feedback;
   return {
-    approve: `${base}/api/approve?token=${tokens.approve}`,
-    pick2: draft.topics.length >= 2 ? `${base}/api/pick?token=${tokens.feedback}&n=2` : undefined,
-    pick3: draft.topics.length >= 3 ? `${base}/api/pick?token=${tokens.feedback}&n=3` : undefined,
+    // Both open a confirmation/review page instead of mutating on GET —
+    // email link scanners prefetch GET URLs.
+    approve: `${base}/approve?token=${tokens.approve}`,
+    pick2: draft.topics.length >= 2 ? `${base}/feedback?token=${tokens.feedback}&n=2` : undefined,
+    pick3: draft.topics.length >= 3 ? `${base}/feedback?token=${tokens.feedback}&n=3` : undefined,
     feedback: `${base}/feedback?token=${tokens.feedback}`,
     revise: `${base}/feedback?token=${revise}`,
   };

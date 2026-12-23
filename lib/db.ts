@@ -26,11 +26,28 @@ export interface Topic {
   corroboratingSource?: string;
   corroboratingUrl?: string;
   confidence?: 'high' | 'medium' | 'low' | string;
+  /** The specific take/angle for the post (thesis), added by the upgraded scout. */
+  angle?: string;
+  /** Extracted article text from the source URL (free direct fetch). */
+  research?: string;
+  /** Whether the source URL resolved during enrichment. */
+  sourceVerified?: boolean;
 }
 export interface Draft {
   id: string; week_of: string; topics: Topic[]; chosen_topic: string;
-  content: string; status: 'pending'|'approved'|'posted'|'expired'|'failed';
+  content: string; status: 'pending'|'approved'|'posted'|'expired'|'failed'|'declined';
   token_expires: string; created_at: string; updated_at: string;
+}
+export interface DraftVersion {
+  id: string;
+  draft_id: string;
+  version: number;
+  content: string;
+  chosen_topic: string;
+  topics: Topic[];
+  feedback: string | null;
+  mode: string | null;
+  created_at: string;
 }
 
 let _sql: ReturnType<typeof neon> | undefined;
@@ -81,4 +98,68 @@ export function currentMonday(): string {
   const now = new Date(); const day = now.getUTCDay(); const diff=(day+6)%7;
   const mon = new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()-diff));
   return mon.toISOString().slice(0,10);
+}
+
+/** Snapshot of one draft version. Best-effort: never breaks the writing flow. */
+export async function addDraftVersion(v: {
+  draftId: string;
+  content: string;
+  chosenTopic: string;
+  topics: Topic[];
+  feedback?: string | null;
+  mode?: string | null;
+}): Promise<number | null> {
+  try {
+    const res = await db()`
+      INSERT INTO draft_versions (draft_id, version, content, chosen_topic, topics, feedback, mode)
+      SELECT ${v.draftId}, COALESCE(MAX(version),0)+1, ${v.content}, ${v.chosenTopic}, ${JSON.stringify(v.topics)}::jsonb, ${v.feedback ?? null}, ${v.mode ?? null}
+      FROM draft_versions WHERE draft_id=${v.draftId}
+      RETURNING version`;
+    const r = rows<Record<string, unknown>>(res);
+    return r.length ? Number(r[0].version) : null;
+  } catch (e) {
+    console.warn('[db] addDraftVersion failed (run db/schema.sql?):', e instanceof Error ? e.message : String(e));
+    return null;
+  }
+}
+
+export async function listDraftVersions(draftId: string): Promise<DraftVersion[]> {
+  try {
+    const res = await db()`SELECT * FROM draft_versions WHERE draft_id=${draftId} ORDER BY version DESC`;
+    return rows<Record<string, unknown>>(res).map((r) => ({
+      id: String(r.id),
+      draft_id: String(r.draft_id),
+      version: Number(r.version),
+      content: String(r.content),
+      chosen_topic: String(r.chosen_topic),
+      topics: parseTopics(r.topics),
+      feedback: r.feedback == null ? null : String(r.feedback),
+      mode: r.mode == null ? null : String(r.mode),
+      created_at: String(r.created_at),
+    }));
+  } catch (e) {
+    console.warn('[db] listDraftVersions failed (run db/schema.sql?):', e instanceof Error ? e.message : String(e));
+    return [];
+  }
+}
+
+/** Durable style preferences learned from feedback / declines. */
+export async function addStyleMemory(rule: string, source: string = 'feedback'): Promise<void> {
+  const clean = rule.trim().slice(0, 400);
+  if (!clean) return;
+  try {
+    await db()`INSERT INTO style_memory (rule, source) VALUES (${clean}, ${source}) ON CONFLICT (rule) DO NOTHING`;
+  } catch (e) {
+    console.warn('[db] addStyleMemory failed (run db/schema.sql?):', e instanceof Error ? e.message : String(e));
+  }
+}
+
+export async function listStyleMemories(limit: number = 12): Promise<string[]> {
+  try {
+    const res = await db()`SELECT rule FROM style_memory ORDER BY created_at DESC LIMIT ${limit}`;
+    return rows<Record<string, unknown>>(res).map((r) => String(r.rule));
+  } catch (e) {
+    console.warn('[db] listStyleMemories failed (run db/schema.sql?):', e instanceof Error ? e.message : String(e));
+    return [];
+  }
 }

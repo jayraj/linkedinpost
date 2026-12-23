@@ -13,7 +13,8 @@ export async function GET(req: NextRequest) {
   if (!user || !pass) return NextResponse.redirect(new URL('/dashboard', req.url));
 
   const requested = req.nextUrl.searchParams.get('next') ?? '/dashboard';
-  const next = requested.startsWith('/dashboard') && !requested.startsWith('//') ? requested : '/dashboard';
+  const safe = requested.startsWith('/dashboard') || requested.startsWith('/studio');
+  const next = safe && !requested.startsWith('//') ? requested : '/dashboard';
 
   const store = await cookies();
   store.set(DASHBOARD_SESSION_COOKIE, await dashboardSessionToken(), sessionCookieOptions());

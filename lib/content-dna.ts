@@ -380,6 +380,85 @@ export const LINKEDIN_AUTHOR_PROFILE = {
   },
 
   // ==========================================================================
+  // VOICE EXEMPLARS
+  // Gold-standard posts in this voice. The writer is shown these as the bar
+  // to match: concrete, calm, specific, one idea, no template smell.
+  // ==========================================================================
+
+  voiceExemplars: [
+    {
+      why: "One concrete observation, a contrast that carries the insight, a practical measure, one honest limit. No stats.",
+      post: `We rolled out an AI coding assistant to two teams last quarter. Both shipped faster. One finished the quarter with less to show for it.
+
+The difference wasn't the model.
+
+The first team had small batches. Reviews took hours, not days. The second team had a three-day merge queue and a QA handoff that only moved on Thursdays. The assistant helped them write code faster. Then the code sat in the same queue.
+
+That's the pattern I keep seeing. AI speeds up the part of the system that was already least constrained. The bottleneck just moves one step downstream and gets more expensive.
+
+So before you measure adoption, measure the wait between done and live. If that number hasn't moved, the tool is finishing earlier, not delivering sooner.
+
+Nothing against the assistant. I use one every day. But I'd rather fix the queue than add another pair of hands to code nobody can review.
+
+What's the longest wait in your delivery chain right now?`
+    },
+    {
+      why: "Contrarian reframe of a familiar claim, plain reasoning instead of data, and a practical question to close.",
+      post: `Every AI demo I've watched measures the same thing: how fast a model can produce a first draft. That's not where software gets expensive.
+
+Most of the cost sits after the draft. Deciding whether the approach fits. Checking what the model assumed. Writing the tests that prove it. Explaining the change to someone who has to maintain it at 2am.
+
+None of that disappears because the first draft showed up in 40 seconds.
+
+I'm not saying the speed isn't real. It is. I'm saying it moves work rather than removing it. Teams that missed this promise faster output and then report slower delivery: the review queue grows and nobody has changed how they plan or decide.
+
+If you're measuring AI value, measure it at the end of the system. Cycle time. Rework. What breaks in production.
+
+Did the decision latency change, or just the typing speed?
+
+If you can't answer that yet, you're not behind. You just haven't picked the right thing to measure.`
+    },
+    {
+      why: "Short first-person delivery lesson, honest admission, one concrete decision tool. Human and specific without invented numbers.",
+      post: `A project I inherited was three months late. My first instinct was to ask the team for more capacity. We already had a weekly status meeting arguing about dates.
+
+What the team actually lacked was a decision. Two leads disagreed on the architecture, so tickets kept moving sideways instead of forward. Everyone was busy. Nothing was moving.
+
+So I stopped the status meeting and replaced it with one weekly question: what's blocked, and who decides it?
+
+The honest part: two of the blockers were mine. I'd been waiting for information that made no difference to the decision. The team was moving as fast as the slowest approval I controlled.
+
+I know this sounds simple in hindsight. It didn't feel simple in the room. But the delivery date stopped moving because the decisions started moving.
+
+If your delivery is stuck, look for the decision nobody owns before you look at the velocity chart.
+
+What's your team waiting on right now that only a leader can unblock?`
+    }
+  ],
+
+  /** Tells that make a post read AI-generated — never write these. */
+  aiSlopPatterns: [
+
+    "In today's fast-paced world / ever-evolving landscape",
+
+    "Let's dive in / Let's unpack this / Buckle up",
+
+    "It's not just X — it's Y (repeated rhetorical contrasts)",
+
+    "Here's the thing nobody is talking about",
+
+    "The bottom line? / The takeaway is clear",
+
+    "Game-changer, revolutionary, paradigm shift, cutting-edge",
+
+    "Stacked one-line fragments pretending to be profundity",
+
+    "Generic advice that would fit any industry (communicate better, embrace change)",
+
+    "A conclusion that simply restates the opening line"
+  ],
+
+  // ==========================================================================
   // QUALITY CHECK
   // Run this mentally before publishing.
   // ==========================================================================

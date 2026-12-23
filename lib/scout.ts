@@ -1,12 +1,15 @@
 import { generateText, stepCountIs, tool } from 'ai';
 import { z } from 'zod';
 import type { Topic } from './db';
-import { llm } from './llm';
+import { generateWithFallback } from './llm';
+import { enrichTopic } from './research';
 import { webSearch } from './search';
 
 export interface ScoutOptions {
   /** Titles of recent drafts to avoid repeating. */
   avoidTitles?: string[];
+  /** Optional direction from the author for a different topic. */
+  direction?: string;
 }
 
 /** Hard freshness gate: a "weekly signal" must actually be recent. */
@@ -29,12 +32,13 @@ What qualifies:
 - Avoid: generic model launches with no delivery consequence, rumor, opinion-only pieces, tool tutorials, and hype.
 
 Rules:
-- Use web_search. Run multiple searches and cross-check before you pick.
+- Use web_search efficiently: run 2–3 targeted searches, then stop. You have a small step budget on free-tier models.
 - Every candidate must have a real source name, URL, and publication date (YYYY-MM-DD).
 - Facts must be grounded in the source snippets. Do not invent numbers or quotes.
 - Keep the analysis qualitative. Do not include percentages, dollar amounts, or made-up metrics.
 - Separate confirmed facts from interpretation.
-- Rank by: (1) recency, (2) relevance to delivery/ROI, (3) leadership debate potential, (4) source credibility.`;
+- Give each candidate an "angle": the one specific, non-obvious thesis an experienced delivery leader would argue about this story (not a summary).
+- Rank by: (1) recency, (2) relevance to delivery/ROI, (3) leadership debate potential, (4) source credibility, (5) how fresh the angle is.`;
 
 function parseTopic(t: Partial<Topic>, i: number): Topic {
   const facts = Array.isArray(t.facts) ? t.facts.map(String).filter(Boolean).slice(0, 4) : [];
@@ -50,6 +54,7 @@ function parseTopic(t: Partial<Topic>, i: number): Topic {
     roiAngle: String(t.roiAngle ?? '').trim() || undefined,
     bottleneck: String(t.bottleneck ?? '').trim() || undefined,
     myRead: String(t.myRead ?? '').trim() || undefined,
+    angle: String(t.angle ?? '').trim() || undefined,
     corroboratingSource: String(t.corroboratingSource ?? '').trim() || undefined,
     corroboratingUrl: String(t.corroboratingUrl ?? '').trim() || undefined,
     confidence: ['high', 'medium', 'low'].includes(confidence) ? confidence : 'medium',
@@ -72,25 +77,27 @@ export function parseTopics(text: string): Topic[] {
 }
 
 /**
- * Agentic trend scout: an LLM loop with web_search.
- * Returns 3 AI delivery/ROI news candidates, strongest first.
+ * Agentic trend scout: an LLM loop with web_search (free sources first).
+ * Returns 3 AI delivery/ROI news candidates, strongest first. The top candidate
+ * is enriched with the actual source article text before writing.
  */
 export async function scoutTopics(opts: ScoutOptions = {}): Promise<Topic[]> {
   const today = new Date().toISOString().slice(0, 10);
   const avoid = opts.avoidTitles?.filter(Boolean).slice(0, 6) ?? [];
 
-  const { text } = await generateText({
-    model: llm(),
-    system: SYSTEM,
-    maxRetries: 4,
-    prompt: `Research current AI news for "The AI Delivery Signal" week of ${today}.
+  const { text } = await generateWithFallback('scout', (model) =>
+    generateText({
+      model,
+      system: SYSTEM,
+      maxRetries: 1,
+      prompt: `Research current AI news for "The AI Delivery Signal" week of ${today}.
 Today is ${new Date().toDateString()}.
-
-Run multiple searches. Try queries like:
-- "enterprise AI project delivery news this week"
-- "AI software engineering productivity ROI news"
+${opts.direction ? `\nThe author asked for a DIFFERENT topic in this direction: ${opts.direction}\nFind a current, credible story matching that direction.\n` : ''}
+Pick 2–3 of these queries (do not run all):
+- "enterprise AI project delivery news"
+- "AI software engineering productivity ROI"
 - "agentic AI software delivery bottleneck"
-- "AI governance project management enterprise news"
+- "AI governance project management enterprise"
 - "AI coding review quality risk enterprise"
 
 ${avoid.length ? `Avoid repeating these recent topics:\n${avoid.map((t) => `- ${t}`).join('\n')}` : ''}
@@ -103,6 +110,7 @@ Output STRICT JSON only — no prose, no markdown fence:
     "source": "publication name",
     "sourceUrl": "https://...",
     "publishedAt": "YYYY-MM-DD",
+    "angle": "the specific non-obvious thesis an experienced delivery leader would argue",
     "facts": ["confirmed fact 1", "confirmed fact 2"],
     "deliveryImpact": "how it changes planning/estimation/staffing/review/QA/governance/decision latency",
     "roiAngle": "qualitative ROI lens: where value or cost moves",
@@ -115,18 +123,22 @@ Output STRICT JSON only — no prose, no markdown fence:
 ]
 
 Exactly 3 objects. Every object must have a real sourceUrl and publishedAt.`,
-    tools: {
-      web_search: tool({
-        description: 'Search the web for current AI/delivery news. Returns titles, URLs and snippets.',
-        inputSchema: z.object({ query: z.string().describe('Search query') }),
-        execute: async ({ query }) => {
-          const hits = await webSearch(query, 8, MAX_AGE_DAYS);
-          return hits.map((h) => ({ title: h.title, url: h.url, snippet: h.snippet.slice(0, 450) }));
-        },
-      }),
-    },
-    stopWhen: stepCountIs(8),
-  });
+      tools: {
+        web_search: tool({
+          description: 'Search the web for current AI/delivery news. Returns titles, URLs and snippets.',
+          inputSchema: z.object({ query: z.string().describe('Search query') }),
+          execute: async ({ query }) => {
+            const hits = await webSearch(query, 5, MAX_AGE_DAYS);
+            return hits.map((h) => ({ title: h.title, url: h.url, snippet: h.snippet.slice(0, 400) }));
+          },
+        }),
+      },
+      stopWhen: stepCountIs(5),
+    }),
+  );
 
-  return parseTopics(text);
+  const topics = parseTopics(text);
+  // Free direct fetch of the top article so the writer works from evidence, not a snippet.
+  const enriched = await enrichTopic(topics[0]);
+  return [enriched, ...topics.slice(1)];
 }

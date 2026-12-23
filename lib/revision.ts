@@ -1,10 +1,19 @@
-import { getDraft, logAction, updateDraft, type Draft, type Topic } from './db';
+import { addDraftVersion, addStyleMemory, getDraft, listDraftVersions, logAction, updateDraft, type Draft, type Topic } from './db';
 import { buildLinks, sendDraftEmail, sendFeedbackAckEmail } from './email';
 import { signActionToken } from './tokens';
 import { writePost, type FeedbackMode } from './writer';
 
 /** Long enough to say what's wrong, short enough to stay out of the prompt budget. */
 export const MAX_FEEDBACK_CHARS = 1200;
+
+export interface RevisionOptions {
+  /** Exact sentences from the previous draft the author wants kept. */
+  keepPhrases?: string[];
+  /** Durable preference to remember for future posts. */
+  rememberRule?: string;
+  /** Use an explicit scouted topic instead of deriving one from the notes. */
+  topicOverride?: Topic;
+}
 
 export interface RevisionResult {
   ok: boolean;
@@ -28,6 +37,7 @@ export async function applyRevision(
   did: string,
   feedback: string,
   mode: FeedbackMode,
+  opts: RevisionOptions = {},
 ): Promise<RevisionResult> {
   const notes = feedback.trim();
   if (!notes) return { ok: false, error: 'Please describe what to change.' };
@@ -40,9 +50,16 @@ export async function applyRevision(
   if (d.status === 'posted') {
     return { ok: false, error: 'This draft was already posted — nothing left to revise.' };
   }
+  if (d.status === 'declined') {
+    return { ok: false, error: 'This draft was declined — nothing left to revise.' };
+  }
 
-  const topic = pickTopic(d, mode, notes);
-  const written = await writePost(topic, notes, { mode });
+  const topic = opts.topicOverride ?? pickTopic(d, mode, notes);
+  const written = await writePost(topic, notes, {
+    mode,
+    previousContent: mode === 'revise' ? d.content : undefined,
+    keepPhrases: opts.keepPhrases,
+  });
 
   // A retopic lets the model name the subject it chose (TOPIC: line); once we know it,
   // prefer that name so the stored topic matches the body the author actually reads.
@@ -53,9 +70,36 @@ export async function applyRevision(
   // Put the chosen topic first so the email marks the drafted candidate correctly.
   const topics = reorderTopics(d.topics, topic, title);
 
+  // Keep the old version before overwriting — unless it's already the latest
+  // snapshot (e.g. initial/previous revision). Then snapshot the new one below.
+  const versions = await listDraftVersions(did);
+  const latest = versions[0];
+  if (!latest || latest.content !== d.content || latest.chosen_topic !== d.chosen_topic) {
+    await addDraftVersion({
+      draftId: did,
+      content: d.content,
+      chosenTopic: d.chosen_topic,
+      topics: d.topics,
+      feedback: null,
+      mode: versions.length ? 'pre-revision' : 'initial',
+    });
+  }
+
   await updateDraft(did, { content, chosenTopic: title, status: 'pending', topics });
 
+  if (opts.rememberRule) {
+    await addStyleMemory(opts.rememberRule, 'feedback');
+  }
+
   const next: Draft = { ...d, content, chosen_topic: title, status: 'pending', topics };
+  await addDraftVersion({
+    draftId: did,
+    content,
+    chosenTopic: title,
+    topics,
+    feedback: notes,
+    mode,
+  });
   const approve = await signActionToken(did, 'approve');
   const feedbackToken = await signActionToken(did, 'feedback');
   const revise = await signActionToken(did, 'revise');
@@ -69,6 +113,8 @@ export async function applyRevision(
     dryRun: process.env.DRY_RUN !== 'false',
     topic: title,
     notesLength: notes.length,
+    keptPhrases: opts.keepPhrases?.length ?? 0,
+    remembered: Boolean(opts.rememberRule),
   });
 
   return { ok: true, draft: next, topic: full };

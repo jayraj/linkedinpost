@@ -1,9 +1,8 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { cookies, headers } from 'next/headers';
 import { approveAndPost } from '@/lib/approve';
-import { DASHBOARD_SESSION_COOKIE, dashboardSessionToken } from '@/lib/dashboard-auth';
+import { isDashboardAuthorized } from '@/lib/studio-auth';
 
 export interface ActionResult {
   ok: boolean;
@@ -30,15 +29,4 @@ export async function approveAction(_prev: ActionResult | null, formData: FormDa
     revalidatePath('/dashboard');
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
-}
-
-/** Mirrors proxy.ts: allowed when creds are unset (local dev), else Basic auth or session cookie. */
-async function isDashboardAuthorized(): Promise<boolean> {
-  const user = process.env.DASHBOARD_USER;
-  const pass = process.env.DASHBOARD_PASSWORD;
-  if (!user || !pass) return true;
-  const h = await headers();
-  if (h.get('authorization') === 'Basic ' + btoa(`${user}:${pass}`)) return true;
-  const cookie = (await cookies()).get(DASHBOARD_SESSION_COOKIE)?.value;
-  return !!cookie && cookie === await dashboardSessionToken();
 }

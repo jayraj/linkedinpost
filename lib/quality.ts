@@ -15,9 +15,23 @@ const BANNED_PHRASES = [
   'cutting-edge',
   'in today’s fast-paced',
   "in today's fast-paced",
+  "in today's ever",
   "let's dive in",
   'let’s dive in',
+  'let us dive in',
+  "let's unpack",
+  'buckle up',
+  'here’s the thing',
+  "here's the thing",
   'paradigm shift',
+  'in the ever-evolving',
+  'in today’s world',
+  "in today's world",
+  'the bottom line is',
+  'at the end of the day',
+  'it’s important to note',
+  "it's important to note",
+  'take it to the next level',
 ];
 
 const GENERIC_SOURCES = new Set(['web', 'news', 'blog', 'article', 'press', 'report']);
@@ -66,6 +80,13 @@ export function postIssues(text: string, topic: Topic, opts: PostCheckOptions = 
 
   for (const phrase of BANNED_PHRASES) {
     if (lower.includes(phrase)) issues.push(`Remove cliché: "${phrase}".`);
+  }
+
+  const hashtags = content.match(/(?:^|\s)#[A-Za-z][\w-]*/g) ?? [];
+  if (hashtags.length > 3) issues.push(`Too many hashtags (${hashtags.length}; max 3).`);
+
+  if (/\p{Extended_Pictographic}/u.test(content)) {
+    issues.push('Remove emojis — this post works without them.');
   }
 
   return issues;

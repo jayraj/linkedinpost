@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import Link from 'next/link';
 import { connection } from 'next/server';
 import { listDrafts, type Draft } from '@/lib/db';
 import { isDryRun } from '@/lib/env';
@@ -10,6 +11,7 @@ const STATUS_BADGE: Record<Draft['status'], string> = {
   posted: 'bg-emerald-100 text-emerald-800 border-emerald-300',
   expired: 'bg-zinc-100 text-zinc-600 border-zinc-300',
   failed: 'bg-red-100 text-red-800 border-red-300',
+  declined: 'bg-zinc-200 text-zinc-700 border-zinc-400',
 };
 
 function fmtDate(iso: string): string {
@@ -48,6 +50,7 @@ export default function Dashboard() {
 }
 
 async function DraftList({ dryRun }: { dryRun: boolean }) {
+
   // Defer to request time: the DB read must never run during the build's
   // prerender pass (builds have no DATABASE_URL, and drafts change hourly).
   await connection();
@@ -91,7 +94,15 @@ async function DraftList({ dryRun }: { dryRun: boolean }) {
               drafted {fmtDateTime(d.created_at)} · updated {fmtDateTime(d.updated_at)}
             </p>
 
-            <p className="mt-3 font-medium">{d.chosen_topic}</p>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="font-medium">{d.chosen_topic}</p>
+              <Link
+                href={`/studio/${d.id}`}
+                className="shrink-0 rounded-lg border border-zinc-300 px-3 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
+              >
+                Open in Review Studio →
+              </Link>
+            </div>
             {topic?.source ? (
               <p className="mt-1 text-xs text-zinc-500">
                 {topic.source}

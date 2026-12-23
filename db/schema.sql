@@ -31,3 +31,26 @@ CREATE TABLE IF NOT EXISTS linkedin_tokens (
   person_urn    text NOT NULL,
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
+
+-- Every draft snapshot (initial, revisions, manual edits) for diff/undo/revert
+CREATE TABLE IF NOT EXISTS draft_versions (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  draft_id      uuid NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
+  version       int NOT NULL,
+  content       text NOT NULL,
+  chosen_topic  text NOT NULL,
+  topics        jsonb NOT NULL DEFAULT '[]',
+  feedback      text,                                -- notes that produced this version
+  mode          text,                                -- initial | revise | retopic | manual-edit
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (draft_id, version)
+);
+CREATE INDEX IF NOT EXISTS draft_versions_draft_idx ON draft_versions (draft_id, version DESC);
+
+-- Durable style preferences learned from feedback / declines
+CREATE TABLE IF NOT EXISTS style_memory (
+  id         bigserial PRIMARY KEY,
+  rule       text NOT NULL UNIQUE,
+  source     text NOT NULL DEFAULT 'feedback',      -- feedback | decline | manual
+  created_at timestamptz NOT NULL DEFAULT now()
+);

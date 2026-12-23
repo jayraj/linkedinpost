@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createDraft, currentMonday, getDraftForWeek, listDrafts, logAction, type Topic } from '@/lib/db';
+import { addDraftVersion, createDraft, currentMonday, getDraftForWeek, listDrafts, logAction, type Topic } from '@/lib/db';
 import { sendAlertEmail, sendDraftEmail, buildLinks } from '@/lib/email';
 import { signActionToken } from '@/lib/tokens';
 import { scoutTopics } from '@/lib/scout';
@@ -33,7 +33,7 @@ async function handle(req: NextRequest) {
   try {
     // Guard: avoid double-run in the same week (idempotent by week)
     const existing = await getDraftForWeek(weekOf);
-    if (existing && (existing.status === 'pending' || existing.status === 'approved' || existing.status === 'posted')) {
+    if (existing && (existing.status === 'pending' || existing.status === 'approved' || existing.status === 'posted' || existing.status === 'declined')) {
       await logAction(existing.id, 'skipped_duplicate', { weekOf, status: existing.status });
       return NextResponse.json({ ok: true, duplicate: true, draftId: existing.id });
     }
@@ -62,6 +62,7 @@ async function handle(req: NextRequest) {
     // 3. Draft + tokens
     const tokenExpires = new Date(Date.now() + 7 * 24 * 3600_000);
     const draft = await createDraft({ weekOf, topics, chosenTopic: chosen.title, content, tokenExpires });
+    await addDraftVersion({ draftId: draft.id, content, chosenTopic: chosen.title, topics, mode: 'initial' });
     const approve = await signActionToken(draft.id, 'approve');
     const feedback = await signActionToken(draft.id, 'feedback');
     const revise = await signActionToken(draft.id, 'revise');

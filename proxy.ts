@@ -21,7 +21,10 @@ export async function proxy(request: NextRequest) {
       if (isAutoLoginEnabled()) {
         const requested = request.nextUrl.pathname + request.nextUrl.search;
         const login = new URL('/api/dashboard/login', request.url);
-        login.searchParams.set('next', requested.startsWith('/dashboard') ? requested : '/dashboard');
+        const safe = requested.startsWith('/dashboard') || requested.startsWith('/studio')
+          ? requested
+          : '/dashboard';
+        login.searchParams.set('next', safe);
         return NextResponse.redirect(login);
       }
       return new NextResponse('Authentication required', {
@@ -40,5 +43,5 @@ async function hasSession(request: NextRequest): Promise<boolean> {
 }
 
 export const config = {
-  matcher: '/dashboard/:path*',
+  matcher: ['/dashboard/:path*', '/studio/:path*'],
 };
